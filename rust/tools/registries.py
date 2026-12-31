@@ -417,6 +417,21 @@ def persisted_states(save_ids):
     return zlib.compress(result, 9)
 
 
+def bds_states():
+    # Position in this list is the numeric block runtime ID. Ignore version
+    # tags and normalize the property order used by the BDS LevelDB writer.
+    raw = read("canonical_block_states.nbt")
+    r = Nbt(raw, True)
+    keys = []
+    while r.tell() < len(raw):
+        fields = r.root()
+        props = sorted(Nbt(fields[b"states"], True).compound(), key=lambda p: p[1])
+        key = fields[b"name"] + b"".join(bytes([t]) + blob(k) + v for t, k, v in props)
+        keys.append(blob(key))
+    assert len(set(keys)) == len(keys) == 25047
+    return zlib.compress(b"".join(keys), 9)
+
+
 def batch(*packets):
     data = b"".join(blob(uint(pid) + payload) for pid, payload in packets)
     encoder = zlib.compressobj(level=9, wbits=-15)
@@ -425,6 +440,7 @@ def batch(*packets):
 
 if __name__ == "__main__":
     SOURCE = Path(sys.argv[1])
+    (OUTPUT / "bds_states.zlib").write_bytes(bds_states())
     (OUTPUT / "ids.rs").write_text(runtime_ids())
     (OUTPUT / "blocks.bin").write_bytes(palette())
     (OUTPUT / "before.batch").write_bytes(batch(

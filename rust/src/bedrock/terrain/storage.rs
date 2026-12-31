@@ -487,7 +487,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    #[ignore = "set AXOLOTL_BDS_SOURCE to the output of rust/tools/bds.py"]
+    #[ignore = "set AXOLOTL_BDS_SOURCE to an existing BDS snapshot directory"]
     fn bds_export_roundtrip() -> Result<()> {
         let source =
             PathBuf::from(std::env::var_os("AXOLOTL_BDS_SOURCE").context("missing BDS source")?);

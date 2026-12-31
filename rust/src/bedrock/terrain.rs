@@ -1,5 +1,5 @@
 //! Sparse player edits over the flat preset or an immutable BDS snapshot.
-mod bds;
+pub(crate) mod bds;
 mod deflate;
 mod storage;
 use super::inventory::containers::{Contents, EMPTY};
@@ -115,6 +115,12 @@ impl Terrain {
         self.base = Some(base);
         Ok(())
     }
+    pub(super) fn start_bds(&mut self, generator: bds::Generator) {
+        self.base
+            .as_mut()
+            .expect("BDS snapshot prepared")
+            .start(generator);
+    }
     pub(super) fn contains(&self, pos: Pos) -> bool {
         self.base
             .as_ref()
@@ -122,7 +128,7 @@ impl Terrain {
     }
     pub(super) fn request_chunk(&self, coord: Coords) -> bool {
         if let Some(tx) = self.base.as_ref().and_then(|b| b.requests.as_ref()) {
-            let _ = tx.try_send(coord);
+            let _ = tx.tx.try_send(coord);
             return true;
         }
         false

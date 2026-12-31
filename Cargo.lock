@@ -181,6 +181,7 @@ dependencies = [
  "serde_yaml",
  "sha2",
  "socket2 0.6.7",
+ "tempfile",
  "time",
  "tokio",
  "tokio-openssl",

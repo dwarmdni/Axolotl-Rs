@@ -53,6 +53,7 @@ pub struct Settings {
     pub query: bool,
     pub whitelist: bool,
     pub world: String,
+    pub bds_dir: Option<std::path::PathBuf>,
     pub bds_source: Option<std::path::PathBuf>,
     pub seed: Option<i64>,
     pub view_distance: i32,
@@ -149,13 +150,25 @@ impl Settings {
                 .parse::<i32>()
                 .map_err(|_| "invalid view-distance")?
                 .clamp(2, 32),
+            bds_dir: props
+                .get("bds-dir")
+                .filter(|s| !s.is_empty())
+                .map(std::path::PathBuf::from),
             bds_source: match get("level-type", "flat").to_ascii_lowercase().as_str() {
                 "bds" => {
-                    let path = get("bds-source", "");
-                    if path.is_empty() {
-                        return Err("level-type=bds requires bds-source".into());
+                    let world = get("level-name", "world");
+                    if !matches!(
+                        std::path::Path::new(world).components().next(),
+                        Some(std::path::Component::Normal(_))
+                    ) || world.contains(['/', '\\'])
+                        || world == ".bds"
+                    {
+                        return Err("invalid BDS level-name".into());
                     }
-                    Some(path.into())
+                    Some(match get("bds-source", "") {
+                        "" => std::path::Path::new("worlds/.bds").join(world),
+                        path => path.into(),
+                    })
                 }
                 "flat" | "default" | "" => None,
                 _ => return Err("expected level-type=flat or bds".into()),
@@ -170,9 +183,15 @@ impl Settings {
 mod tests {
     use super::*;
     #[test]
-    fn bds_requires_an_explicit_source() {
+    fn bds_derives_source_from_level_name() {
         assert!(Settings::parse("").unwrap().bds_source.is_none());
-        assert!(Settings::parse("level-type=bds").is_err());
+        assert!(Settings::parse("level-type=bds\nlevel-name=../other").is_err());
+        let auto = Settings::parse("level-type=bds\nlevel-name=test").unwrap();
+        assert_eq!(
+            auto.bds_source.unwrap(),
+            std::path::Path::new("worlds/.bds/test")
+        );
+        assert!(auto.bds_dir.is_none());
         let s = Settings::parse("level-type=BDS\nbds-source=worlds/base\nlevel-seed=-7").unwrap();
         assert_eq!(s.bds_source.unwrap(), std::path::Path::new("worlds/base"));
         assert_eq!(s.seed, Some(-7));

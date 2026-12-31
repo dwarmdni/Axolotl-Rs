@@ -35,6 +35,7 @@ mod movement;
 mod skin;
 mod teleport;
 mod terrain;
+pub(crate) use terrain::bds::{prepare_bds, Generator};
 use terrain::{Pos, Terrain};
 mod packs;
 use inventory::Inventory;
@@ -161,7 +162,7 @@ impl Game {
         self.profiles = profiles::Store::open(dir, opts)?;
         Ok(())
     }
-    pub fn open_world(&mut self) -> Result<()> {
+    pub fn open_world(&mut self, generator: Option<Generator>) -> Result<()> {
         if self.settings.bds_source.is_none() {
             self.terrain.environment.get_mut().unwrap().seed = match self.settings.seed {
                 Some(seed) => seed,
@@ -170,6 +171,9 @@ impl Game {
         }
         self.terrain
             .attach(std::path::Path::new("worlds"), &self.settings.world)?;
+        if let Some(generator) = generator {
+            self.terrain.start_bds(generator);
+        }
         self.animals.attach(
             &std::path::Path::new("worlds").join(&self.settings.world),
             &self.next_actor,

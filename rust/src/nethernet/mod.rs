@@ -170,15 +170,17 @@ impl Service {
         player: crate::bedrock::PlayerOptions,
         plugins: &[String],
         listeners: Vec<crate::plugins::Listener>,
+        running: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()?;
+        let generator = crate::bedrock::prepare_bds(s, running)?;
         let mut game = crate::bedrock::Game::new(s)?;
         game.set_plugins(plugins);
         game.listeners = listeners;
-        game.open_world()?;
+        game.open_world(generator)?;
         game.open_profiles(std::path::Path::new("players"), player)?;
         let game = Arc::new(game);
         let hub = runtime.block_on(async {
