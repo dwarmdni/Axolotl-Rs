@@ -1,6 +1,6 @@
 # Axolotl-RS
 
-Port Rust eksperimental dari Axolotl-PM. [Panduan build, plugin, dan pengujian](rust/README.md).
+Port Rust eksperimental dari Axolotl-PM. [Panduan build, plugin, dan pengujian](rust/README.md). [Generator Overworld BDS eksperimental](rust/BDS.md).
 
 **Status port Rust** — Daftar server Bedrock dan Query UDP berfungsi. [NetherNet](rust/README.md#nethernet) dan [RakNet](rust/README.md#raknet) sudah menangani login dan spawn di world flat dalam tes lokal. Pengujian dengan klien Minecraft asli masih diperlukan. Lihat [cakupan port dan pekerjaan tersisa](rust/PORTING.md). Dokumentasi di bawah ini milik upstream PHP.
 

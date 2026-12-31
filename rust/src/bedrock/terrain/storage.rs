@@ -1,4 +1,4 @@
-//! Flat-world subset of Axolotl-PM's LevelDB provider. Only open worlds this
+//! Rust subset of Axolotl-PM's LevelDB provider. Only open worlds this
 //! implementation created. Reject unsupported data before accepting players.
 use super::{blocks, generated, write_words, Coords, Edits, Packet, Terrain};
 use super::{Containers, Pos};
@@ -9,16 +9,12 @@ use crate::bedrock::inventory::{
 use crate::bedrock::wire::Reader;
 
 use anyhow::{ensure, Context, Result};
-use flate2::{
-    read::{DeflateDecoder, ZlibDecoder},
-    write::DeflateEncoder,
-    Compression,
-};
-use rusty_leveldb::{Compressor, CompressorList, LdbIterator, Options, WriteBatch, DB};
+use flate2::read::ZlibDecoder;
+use rusty_leveldb::{CompressorList, LdbIterator, Options, WriteBatch, DB};
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Component, Path},
     rc::Rc,
 };
@@ -34,25 +30,8 @@ struct StoredBox {
 const VERSION: u8 = 42;
 const RAW_DEFLATE: u8 = 4;
 mod level;
+use super::deflate::RawDeflate;
 use level::Level;
-struct RawDeflate;
-impl Compressor for RawDeflate {
-    fn encode(&self, block: Vec<u8>) -> rusty_leveldb::Result<Vec<u8>> {
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
-        encoder.write_all(&block)?;
-        Ok(encoder.finish()?)
-    }
-    fn decode(&self, block: Vec<u8>) -> rusty_leveldb::Result<Vec<u8>> {
-        let mut data = Vec::new();
-        DeflateDecoder::new(&block[..])
-            .take(8_388_609)
-            .read_to_end(&mut data)?;
-        if data.len() > 8_388_608 {
-            return Err(std::io::Error::other("oversized LevelDB block").into());
-        }
-        Ok(data)
-    }
-}
 
 type States = HashMap<i32, Vec<u8>>;
 fn states() -> Result<States> {
@@ -71,6 +50,7 @@ pub(super) struct Storage {
     db: DB,
     level: Level,
     states: States,
+    bds: bool,
 }
 fn key((x, z): Coords, suffix: &[u8]) -> Vec<u8> {
     [
@@ -89,7 +69,12 @@ fn biome_data() -> Vec<u8> {
 }
 
 impl Storage {
-    fn open(root: &Path, name: &str, env: &mut super::Environment) -> Result<Self> {
+    fn open(
+        root: &Path,
+        name: &str,
+        env: &mut super::Environment,
+        base: Option<&super::bds::World>,
+    ) -> Result<Self> {
         ensure!(
             matches!(
                 Path::new(name).components().collect::<Vec<_>>().as_slice(),
@@ -99,7 +84,8 @@ impl Storage {
         );
         fs::create_dir_all(root)?;
         let directory = root.join(name);
-        let marker = directory.join(level::MARKER);
+        let marker_name = base.map_or(level::MARKER, |b| b.marker.as_str());
+        let marker = directory.join(marker_name);
         let db = directory.join("db");
         let new = match fs::create_dir(&directory) {
             Ok(()) => true,
@@ -116,7 +102,17 @@ impl Storage {
                 directory.display()
             );
         }
-        let level = Level::prepare(&directory, name, new, env)?;
+        let level = Level::prepare(&directory, name, new, env, marker_name)?;
+        if let Some(b) = base {
+            ensure!(
+                env.seed == b.seed
+                    && b.chunks
+                        .read()
+                        .unwrap()
+                        .contains_key(&super::coords(env.spawn)),
+                "BDS source mismatch"
+            );
+        }
         let mut compressors = CompressorList::default();
         compressors.set_with_id(RAW_DEFLATE, RawDeflate);
         let options = Options {
@@ -134,6 +130,7 @@ impl Storage {
             db: DB::open(db, options)?,
             level,
             states: states()?,
+            bds: base.is_some(),
         };
         if new {
             storage.level.create()?;
@@ -145,6 +142,7 @@ impl Storage {
 
     fn restore(
         &mut self,
+        terrain: &Terrain,
         containers: &mut HashMap<Coords, Containers>,
     ) -> Result<HashMap<Coords, Edits>> {
         let mut pending = Vec::new();
@@ -156,11 +154,40 @@ impl Storage {
                 i32::from_le_bytes(key[..4].try_into()?),
                 i32::from_le_bytes(key[4..8].try_into()?),
             );
+            ensure!(
+                !self.bds || terrain.fingerprint(coords).is_some(),
+                "outside source"
+            );
             match &key[8..] {
+                b"AxolotlBdsEdits1" if self.bds => {
+                    let (fingerprint, sections): (
+                        [u8; 32],
+                        std::collections::BTreeMap<i32, super::Section>,
+                    ) = serde_json::from_slice(&data)?;
+                    ensure!(
+                        terrain.fingerprint(coords) == Some(fingerprint),
+                        "changed BDS base under player edits"
+                    );
+                    let mut edits = Edits::new();
+                    for (sy, section) in sections {
+                        ensure!(
+                            (-4..20).contains(&sy)
+                                && !section.is_empty()
+                                && section.windows(2).all(|w| w[0].0 < w[1].0)
+                                && section
+                                    .iter()
+                                    .all(|&(i, id)| i < 4096 && self.states.contains_key(&id)),
+                            "bad BDS edit"
+                        );
+                        edits.insert(sy, std::sync::Arc::new(section));
+                    }
+                    chunks.insert(coords, edits);
+                }
                 CONTAINERS => {
                     let records: Vec<StoredBox> = serde_json::from_slice(&data)?;
                     pending.push((coords, records));
                 }
+                _ if self.bds => anyhow::bail!("unexpected BDS edit record"),
                 [0x2c] => ensure!(data == [VERSION], "unsupported chunk version"),
                 [0x2b] => ensure!(data == biome_data(), "unsupported biome palette"),
                 [0x36] => ensure!(data == [2], "unpopulated chunk"),
@@ -187,7 +214,7 @@ impl Storage {
                     super::coords(pos) == coord && (-64..320).contains(&pos[1]),
                     "invalid stored container position"
                 );
-                let block = super::lookup(chunks.get(&coord), pos);
+                let block = terrain.lookup(chunks.get(&coord), pos);
                 let kind = Container::at(block).context("missing container block")?;
                 ensure!(
                     kind != Container::Ender,
@@ -206,28 +233,46 @@ impl Storage {
         }
         Ok(chunks)
     }
-    fn write(&mut self, coords: Coords, edits: &Edits, boxes: Containers) -> Result<()> {
+    fn write(
+        &mut self,
+        coords: Coords,
+        edits: &Edits,
+        boxes: Containers,
+        fingerprint: Option<[u8; 32]>,
+    ) -> Result<()> {
         let mut batch = WriteBatch::default();
-        batch.put(&key(coords, &[0x2c]), &[VERSION]);
-        batch.put(&key(coords, b"PMMPDataVersion"), &1i64.to_le_bytes());
-        batch.put(&key(coords, &[0x2b]), &biome_data());
-        batch.put(&key(coords, &[0x36]), &[2]);
-        for sy in -4..20 {
-            let k = key(coords, &[0x2f, sy as u8]);
-            if sy != 0 && !edits.contains_key(&sy) {
+        if self.bds {
+            let k = key(coords, b"AxolotlBdsEdits1");
+            if edits.is_empty() {
                 batch.delete(&k);
-                continue;
+            } else {
+                let sections: std::collections::BTreeMap<_, _> =
+                    edits.iter().map(|(sy, s)| (sy, s.as_ref())).collect();
+                let fingerprint = fingerprint.context("missing BDS chunk")?;
+                batch.put(&k, &serde_json::to_vec(&(fingerprint, sections))?);
             }
-            let mut p = Packet::default();
-            let palette = write_words(&mut p, &blocks(edits, sy), false);
-            for block in palette {
-                p.raw(
-                    self.states
-                        .get(&block)
-                        .context("unknown persistent state")?,
-                );
+        } else {
+            batch.put(&key(coords, &[0x2c]), &[VERSION]);
+            batch.put(&key(coords, b"PMMPDataVersion"), &1i64.to_le_bytes());
+            batch.put(&key(coords, &[0x2b]), &biome_data());
+            batch.put(&key(coords, &[0x36]), &[2]);
+            for sy in -4..20 {
+                let k = key(coords, &[0x2f, sy as u8]);
+                if sy != 0 && !edits.contains_key(&sy) {
+                    batch.delete(&k);
+                    continue;
+                }
+                let mut p = Packet::default();
+                let palette = write_words(&mut p, &blocks(edits, sy), false);
+                for block in palette {
+                    p.raw(
+                        self.states
+                            .get(&block)
+                            .context("unknown persistent state")?,
+                    );
+                }
+                batch.put(&k, &p.0);
             }
-            batch.put(&k, &p.0);
         }
         let k = key(coords, CONTAINERS);
         if boxes.is_empty() {
@@ -301,9 +346,27 @@ fn decode(data: &[u8], sy: i32, states: &States) -> Result<super::Section> {
     Ok(edits)
 }
 impl Terrain {
+    fn fingerprint(&self, coord: Coords) -> Option<[u8; 32]> {
+        Some(
+            self.base
+                .as_ref()?
+                .chunks
+                .read()
+                .unwrap()
+                .get(&coord)?
+                .fingerprint,
+        )
+    }
     pub fn attach(&mut self, root: &Path, name: &str) -> Result<()> {
-        let mut storage = Storage::open(root, name, self.environment.get_mut().unwrap())?;
-        *self.chunks.get_mut().unwrap() = storage.restore(self.containers.get_mut().unwrap())?;
+        let mut storage = Storage::open(
+            root,
+            name,
+            self.environment.get_mut().unwrap(),
+            self.base.as_ref(),
+        )?;
+        let mut containers = HashMap::new();
+        *self.chunks.get_mut().unwrap() = storage.restore(self, &mut containers)?;
+        *self.containers.get_mut().unwrap() = containers;
         *self.storage.get_mut().unwrap() = Some(storage);
         Ok(())
     }
@@ -323,7 +386,7 @@ impl Terrain {
                         boxes.get(coords).cloned().unwrap_or_default(),
                     )
                 };
-                storage.write(*coords, &snapshot, boxes)?;
+                storage.write(*coords, &snapshot, boxes, self.fingerprint(*coords))?;
             }
             if !dirty.is_empty() {
                 storage.db.flush()?
@@ -421,6 +484,70 @@ mod tests {
         ] {
             assert!(decode(raw, 0, &states).is_err());
         }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "set AXOLOTL_BDS_SOURCE to the output of rust/tools/bds.py"]
+    fn bds_export_roundtrip() -> Result<()> {
+        let source =
+            PathBuf::from(std::env::var_os("AXOLOTL_BDS_SOURCE").context("missing BDS source")?);
+        let root = Root::new()?;
+        let open = || -> Result<Terrain> {
+            let mut t = Terrain::default();
+            t.load_bds(&source, None)?;
+            t.attach(&root.0, "vanilla")?;
+            Ok(t)
+        };
+        let t = open()?;
+        let env = *t.environment.lock().unwrap();
+        let [x, y, z] = env.spawn;
+        assert_eq!(t.safe_spawn(env.spawn).block(), env.spawn);
+        assert_eq!(t.get([x, y, z]), AIR);
+        let pos = [x, y - 1, z];
+        let block = t.get(pos);
+        assert_ne!(block, AIR);
+        let coords: Vec<_> = t
+            .base
+            .as_ref()
+            .unwrap()
+            .chunks
+            .read()
+            .unwrap()
+            .keys()
+            .copied()
+            .collect();
+        for (cx, cz) in coords {
+            assert_eq!(
+                t.get([cx * 16, -64, cz * 16]),
+                crate::bedrock::world::BEDROCK
+            );
+            assert_eq!(t.get([cx * 16, 319, cz * 16]), AIR);
+            let p = t.chunk(cx, cz);
+            let mut r = Reader(&p.0);
+            assert_eq!(
+                (r.uint()?, r.int()?, r.int()?, r.int()?, r.uint()?),
+                (0x3a, cx, cz, 0, 24)
+            );
+            assert_eq!(r.take(3)?, [0; 3]);
+            assert!(r.bytes()?.len() > 48);
+            assert_eq!(r.byte()?, 0);
+            r.end()?;
+        }
+        let packet = || t.chunk(x >> 4, z >> 4).0;
+        let initial = packet();
+        assert!(t.change(pos, block, AIR));
+        let modified = packet();
+        assert_ne!(modified, initial);
+        assert_eq!(t.save()?, 1);
+        drop(t);
+        assert!(Terrain::default().attach(&root.0, "vanilla").is_err());
+        let t = open()?;
+        assert_eq!(t.get(pos), AIR);
+        assert_eq!(t.chunk(x >> 4, z >> 4).0, modified);
+        assert!(t.change(pos, AIR, block));
+        assert_eq!(t.save()?, 1);
+        drop(t);
+        assert_eq!(open()?.chunk(x >> 4, z >> 4).0, initial);
         Ok(())
     }
 }

@@ -102,6 +102,9 @@ impl Game {
             let [x, y, z] = pose.position;
             (pose, format!("{x:.2}, {:.2}, {z:.2}", y - EYE_HEIGHT))
         };
+        if !self.terrain.contains(pose.block()) {
+            return Err("Outside generated world");
+        }
         let slot = players.get_mut(&uuid).unwrap();
         slot.teleport(pose);
         Ok(format!("Teleported {} to {destination}", slot.player.name))
@@ -166,7 +169,7 @@ impl Game {
             ]
             .map(|v| v.floor() as i32)
         };
-        if !super::world::valid_spawn(pos) {
+        if !super::world::valid_spawn(pos) || !self.terrain.contains(pos) {
             return Err("Spawn outside world");
         }
         let [x, y, z] = pos;

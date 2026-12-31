@@ -13,7 +13,6 @@ import subprocess
 import sys
 import zlib
 
-SOURCE = Path(sys.argv[1])
 OUTPUT = Path(__file__).resolve().parents[1] / "protocol/2259"
 REVISION = "f02aa5bd4d07417e04e51f51ab0f21a7b6785263"
 
@@ -424,12 +423,14 @@ def batch(*packets):
     return b"\0" + encoder.compress(data) + encoder.flush()
 
 
-(OUTPUT / "ids.rs").write_text(runtime_ids())
-(OUTPUT / "blocks.bin").write_bytes(palette())
-(OUTPUT / "before.batch").write_bytes(batch(
-    (0x139, read("jigsaw_structures_data.nbt")), (0x151, shapes())))
-(OUTPUT / "after.batch").write_bytes(batch(
-    (0xa2, items()), (0x77, read("entity_identifiers.nbt")), (0x7a, biomes())))
-save_ids = {}
-(OUTPUT / "creative.bin").write_bytes(creative(save_ids))
-(OUTPUT / "states.zlib").write_bytes(persisted_states(save_ids))
+if __name__ == "__main__":
+    SOURCE = Path(sys.argv[1])
+    (OUTPUT / "ids.rs").write_text(runtime_ids())
+    (OUTPUT / "blocks.bin").write_bytes(palette())
+    (OUTPUT / "before.batch").write_bytes(batch(
+        (0x139, read("jigsaw_structures_data.nbt")), (0x151, shapes())))
+    (OUTPUT / "after.batch").write_bytes(batch(
+        (0xa2, items()), (0x77, read("entity_identifiers.nbt")), (0x7a, biomes())))
+    save_ids = {}
+    (OUTPUT / "creative.bin").write_bytes(creative(save_ids))
+    (OUTPUT / "states.zlib").write_bytes(persisted_states(save_ids))

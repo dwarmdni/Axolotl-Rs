@@ -53,6 +53,7 @@ pub struct Settings {
     pub query: bool,
     pub whitelist: bool,
     pub world: String,
+    pub bds_source: Option<std::path::PathBuf>,
     pub seed: Option<i64>,
     pub view_distance: i32,
 }
@@ -148,6 +149,17 @@ impl Settings {
                 .parse::<i32>()
                 .map_err(|_| "invalid view-distance")?
                 .clamp(2, 32),
+            bds_source: match get("level-type", "flat").to_ascii_lowercase().as_str() {
+                "bds" => {
+                    let path = get("bds-source", "");
+                    if path.is_empty() {
+                        return Err("level-type=bds requires bds-source".into());
+                    }
+                    Some(path.into())
+                }
+                "flat" | "default" | "" => None,
+                _ => return Err("expected level-type=flat or bds".into()),
+            },
             seed: seed(get("level-seed", "")),
             world: get("level-name", "world").into(),
         })
@@ -157,6 +169,14 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bds_requires_an_explicit_source() {
+        assert!(Settings::parse("").unwrap().bds_source.is_none());
+        assert!(Settings::parse("level-type=bds").is_err());
+        let s = Settings::parse("level-type=BDS\nbds-source=worlds/base\nlevel-seed=-7").unwrap();
+        assert_eq!(s.bds_source.unwrap(), std::path::Path::new("worlds/base"));
+        assert_eq!(s.seed, Some(-7));
+    }
     #[test]
     fn config_aliases_and_overrides() {
         let s = Settings::parse("# motd=skip\r\nmotd=a\n motd = x=y \r\nxbox-auth=OfF\ngamemode=V\nserver-ip=\nwhite-list=YES").unwrap();

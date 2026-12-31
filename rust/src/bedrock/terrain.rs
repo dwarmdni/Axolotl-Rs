@@ -1,4 +1,6 @@
-//! Sparse edits on top of the flat generator. Encode only modified subchunks.
+//! Sparse player edits over the flat preset or an immutable BDS snapshot.
+mod bds;
+mod deflate;
 mod storage;
 use super::inventory::containers::{Contents, EMPTY};
 type Containers = HashMap<Pos, Arc<Contents>>;
@@ -54,6 +56,7 @@ impl BlockChange {
 }
 
 pub struct Terrain {
+    base: Option<bds::World>,
     pub(super) environment: Mutex<Environment>,
     chunks: Mutex<HashMap<Coords, Edits>>,
     updates: broadcast::Sender<BlockChange>,
@@ -64,6 +67,7 @@ pub struct Terrain {
 impl Default for Terrain {
     fn default() -> Self {
         Self {
+            base: None,
             environment: Mutex::new(Environment::new(0, 2)),
             chunks: Mutex::default(),
             dirty: Mutex::default(),
@@ -87,17 +91,56 @@ fn coords([x, _, z]: Pos) -> Coords {
 fn index([x, y, z]: Pos) -> u16 {
     (((x & 15) << 8) | ((z & 15) << 4) | (y & 15)) as u16
 }
-fn lookup(chunk: Option<&Edits>, pos: Pos) -> i32 {
-    chunk
-        .and_then(|c| c.get(&(pos[1] >> 4)))
-        .and_then(|s| {
-            s.binary_search_by_key(&index(pos), |e| e.0)
-                .ok()
-                .map(|i| s[i].1)
-        })
-        .unwrap_or_else(|| generated(pos[1]))
+fn edited(chunk: Option<&Edits>, pos: Pos) -> Option<i32> {
+    chunk.and_then(|c| c.get(&(pos[1] >> 4))).and_then(|s| {
+        s.binary_search_by_key(&index(pos), |e| e.0)
+            .ok()
+            .map(|i| s[i].1)
+    })
 }
 impl Terrain {
+    pub(super) fn load_bds(
+        &mut self,
+        path: &std::path::Path,
+        seed: Option<i64>,
+    ) -> anyhow::Result<()> {
+        let base = bds::World::load(path)?;
+        anyhow::ensure!(
+            seed.is_none_or(|s| s == base.seed),
+            "level-seed differs from BDS source"
+        );
+        let env = self.environment.get_mut().unwrap();
+        env.seed = base.seed;
+        env.spawn = base.spawn;
+        self.base = Some(base);
+        Ok(())
+    }
+    pub(super) fn contains(&self, pos: Pos) -> bool {
+        self.base
+            .as_ref()
+            .is_none_or(|base| base.chunks.read().unwrap().contains_key(&coords(pos)))
+    }
+    pub(super) fn request_chunk(&self, coord: Coords) -> bool {
+        if let Some(tx) = self.base.as_ref().and_then(|b| b.requests.as_ref()) {
+            let _ = tx.try_send(coord);
+            return true;
+        }
+        false
+    }
+    fn original(&self, pos: Pos) -> i32 {
+        match &self.base {
+            None => generated(pos[1]),
+            Some(base) => base
+                .chunks
+                .read()
+                .unwrap()
+                .get(&coords(pos))
+                .map_or(AIR, |chunk| chunk.get(pos)),
+        }
+    }
+    fn lookup(&self, chunk: Option<&Edits>, pos: Pos) -> i32 {
+        edited(chunk, pos).unwrap_or_else(|| self.original(pos))
+    }
     pub(super) fn counts(&self) -> Counts {
         let chunks = self.chunks.lock().unwrap();
         let mut counts = Counts {
@@ -134,12 +177,12 @@ impl Terrain {
         (count, bytes)
     }
     // Search the destination column for two free blocks, as in World::getSafeSpawn.
-    // The flat-world subset treats non-air blocks as full cubes.
+    // Gameplay currently treats non-air blocks as full cubes.
     pub fn safe_spawn(&self, [x, y, z]: Pos) -> super::Pose {
         let mut y = y.clamp(-64, 318);
         let chunks = self.chunks.lock().unwrap();
         let chunk = chunks.get(&coords([x, y, z]));
-        let air = |y| lookup(chunk, [x, y, z]) == AIR;
+        let air = |y| self.lookup(chunk, [x, y, z]) == AIR;
         while y > -64 && air(y) {
             y -= 1;
         }
@@ -155,7 +198,7 @@ impl Terrain {
         self.updates.subscribe()
     }
     pub fn get(&self, pos: Pos) -> i32 {
-        lookup(self.chunks.lock().unwrap().get(&coords(pos)), pos)
+        self.lookup(self.chunks.lock().unwrap().get(&coords(pos)), pos)
     }
     pub(super) fn container(&self, pos: Pos) -> Arc<Contents> {
         self.containers
@@ -185,14 +228,14 @@ impl Terrain {
     }
 
     pub fn change(&self, pos: Pos, expected: i32, new: i32) -> bool {
-        if !(-64..320).contains(&pos[1]) || new == expected {
+        if !self.contains(pos) || !(-64..320).contains(&pos[1]) || new == expected {
             return false;
         }
         let mut chunks = self.chunks.lock().unwrap();
         let coord = coords(pos);
         // Until portable shulker NBT and spilling inventories are supported,
         // never destroy or replace a block that still owns items.
-        if lookup(chunks.get(&coord), pos) != expected || !self.container(pos).empty() {
+        if self.lookup(chunks.get(&coord), pos) != expected || !self.container(pos).empty() {
             return false;
         }
         let sy = pos[1] >> 4;
@@ -200,7 +243,7 @@ impl Terrain {
         let sub = Arc::make_mut(chunk.entry(sy).or_default());
         let key = index(pos);
         let found = sub.binary_search_by_key(&key, |e| e.0);
-        if new == generated(pos[1]) {
+        if new == self.original(pos) {
             // The precondition checked above means the old value was an edit.
             sub.remove(found.expect("existing edit"));
             if sub.is_empty() {
@@ -233,7 +276,10 @@ impl Terrain {
         p.int(z);
         p.int(0);
         let mut data = Packet::default();
-        let (count, bytes) = if let Some(edits) = edits {
+        let (count, bytes) = if let Some(base) = &self.base {
+            base.chunks.read().unwrap()[&(x, z)].encode(&mut data, &edits.unwrap_or_default());
+            (24, data.0.as_slice())
+        } else if let Some(edits) = edits {
             let top = edits.keys().next_back().copied().unwrap_or_default().max(0);
             for sy in -4..=top {
                 if sy != 0 && !edits.contains_key(&sy) {
