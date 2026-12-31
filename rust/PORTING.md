@@ -36,7 +36,7 @@ Kolom pertama merujuk ke direktori dalam `src/` upstream. Baris `root` mencakup 
 | updater | 3 | Belum tersedia | pemeriksaan versi upstream |
 | utils | 33 | utilitas Rust tersebar di modul pemakai | audit perilaku parser, filesystem dan utilitas yang diperlukan |
 | wizard | 1 | Belum tersedia | panduan instalasi awal |
-| world | 278 | `bedrock/world.rs`, `bedrock/environment.rs`, `bedrock/terrain/` serta `bedrock/particles.rs` menyediakan waktu, difficulty, partikel, world flat, streaming chunk dan penyimpanan LevelDB | generator upstream lainnya, lighting, provider lama, multiworld, simpan dan bongkar entity |
+| world | 278 | `bedrock/world.rs`, `bedrock/environment.rs`, `bedrock/terrain/` serta `bedrock/particles.rs` menyediakan waktu, difficulty, partikel, world flat, [Overworld BDS](BDS.md), streaming chunk dan penyimpanan LevelDB | generator upstream lainnya, lighting, provider lama, multiworld, simpan dan bongkar entity |
 | generated | 15 | `../tools/registries.py` dan data protocol 2259 | mekanik khusus item, registry blok, efek, enchantment, biome, bahasa dan konfigurasi |
 
 ## Perintah bawaan

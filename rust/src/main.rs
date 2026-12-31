@@ -139,11 +139,18 @@ fn main() -> Result<()> {
     if !raknet && signaling.is_none() {
         return Err("No enabled built-in transport".into());
     }
-    let service =
-        nethernet::Service::start(&s, &q, signaling, player, &names, plugins.listeners())?;
     let running = Arc::new(AtomicBool::new(true));
     let flag = running.clone();
     ctrlc::set_handler(move || flag.store(false, Ordering::Relaxed))?;
+    let service = nethernet::Service::start(
+        &s,
+        &q,
+        signaling,
+        player,
+        &names,
+        plugins.listeners(),
+        running.clone(),
+    )?;
     for socket in sockets {
         let addr = socket.local_addr()?;
         service.listen_udp(

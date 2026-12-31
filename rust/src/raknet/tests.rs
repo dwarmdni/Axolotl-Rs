@@ -105,8 +105,9 @@ fn verify_challenge(batch: &[u8], private: &PKey<Private>) -> Result<TestCipher>
     TestCipher::derive(private, &server, &salt)
 }
 
-async fn exchange() -> Result<()> {
-    let s = Settings::parse("xbox-auth=off\nserver-ip=127.0.0.1\nview-distance=2").unwrap();
+async fn exchange(bds: Option<std::path::PathBuf>) -> Result<()> {
+    let mut s = Settings::parse("xbox-auth=off\nserver-ip=127.0.0.1\nview-distance=2").unwrap();
+    s.bds_source = bds;
     let game = Arc::new(Game::new(&s)?);
     let socket = UdpSocket::bind("127.0.0.1:0").await?;
     let addr = socket.local_addr()?;
@@ -173,6 +174,9 @@ async fn exchange() -> Result<()> {
     while chunks < 13 {
         for (id, r) in wire::split(&remote.batch().await?)? {
             if id == 0x3a {
+                if s.bds_source.is_some() {
+                    assert!(r.0.len() > 4096);
+                }
                 chunks += 1
             }
             if id == 2 && r.0 == [0, 0, 0, 3] {
@@ -197,7 +201,15 @@ async fn exchange() -> Result<()> {
 #[tokio::test]
 #[ignore = "requires loopback UDP"]
 async fn encrypted_raknet_spawn() -> Result<()> {
-    timeout(Duration::from_secs(15), exchange()).await??;
+    timeout(Duration::from_secs(15), exchange(None)).await??;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires AXOLOTL_BDS_SOURCE and loopback UDP"]
+async fn encrypted_bds_spawn() -> Result<()> {
+    let path = std::env::var_os("AXOLOTL_BDS_SOURCE").context("missing BDS source")?;
+    timeout(Duration::from_secs(60), exchange(Some(path.into()))).await??;
     Ok(())
 }
 

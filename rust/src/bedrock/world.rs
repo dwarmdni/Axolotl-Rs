@@ -52,7 +52,12 @@ pub(super) fn spawn_update(pos: [i32; 3], personal: bool) -> Packet {
 }
 
 fn level_settings(p: &mut Packet, s: &Settings, env: Environment) {
-    p.raw(&(-1i64).to_le_bytes());
+    let seed = if s.bds_source.is_some() {
+        env.seed
+    } else {
+        -1i64
+    };
+    p.raw(&seed.to_le_bytes());
     p.raw(&[0; 4]); // default biome, empty biome name, overworld
     p.int(1);
     p.int(mode(&s.mode));
@@ -216,16 +221,27 @@ impl View {
     }
     pub fn tick(&mut self, terrain: &Terrain) -> Vec<Packet> {
         let mut packets = Vec::new();
-        for _ in 0..4 {
+        let mut waiting = 0;
+        for _ in 0..self.pending.len().min(4) {
             let Some((x, z)) = self.pending.pop_front() else {
                 break;
             };
+            if !terrain.contains([x * 16, 0, z * 16]) {
+                if terrain.request_chunk((x, z)) {
+                    self.pending.push_back((x, z));
+                    waiting += 1;
+                }
+                continue;
+            }
             self.sent.insert((x, z));
             packets.push(terrain.chunk(x, z));
         }
         if !self.spawned && self.radius > 0 {
             let threshold = (std::f64::consts::PI * f64::from(self.radius.min(4).pow(2))) as usize;
-            if self.sent.len() >= threshold || self.pending.is_empty() {
+            if self.sent.len() >= threshold
+                || self.pending.is_empty()
+                || (waiting > 0 && self.sent.len() >= 13)
+            {
                 self.spawned = true;
                 packets.push(status(3));
             }

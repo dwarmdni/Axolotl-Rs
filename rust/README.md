@@ -17,7 +17,7 @@ cargo build --release --locked --workspace
 
 Konfigurasi contoh membatasi koneksi ke 127.0.0.1. Ketik `version`, `list`, `say pesan`, atau `stop` di console. Ctrl+C juga menghentikan proses. Tanpa argumen, server membaca server.properties dari direktori kerja. Default upstream membuka semua antarmuka. Gunakan loopback untuk pengujian karena pembatasan trafik RakLib belum di-port.
 
-Properti yang dibaca meliputi motd, gamemode, force-gamemode, max-players, level-name, level-seed, white-list, pvp, spawn-animals, mob-griefing, hardcore, xbox-auth, enable-query, enable-ipv6, server-ip, server-ipv6, server-port, dan server-portv6. Nama world berasal dari level-name. Rust belum membaca direktori world PHP. Nilai view-distance dibatasi 2–32, default 16. Perintah `whitelist on|off` dan `defaultgamemode` menyimpan properti terkait ke file yang dipakai saat startup, termasuk jika memakai `--config`.
+Properti yang dibaca meliputi motd, gamemode, force-gamemode, max-players, level-name, level-seed, level-type, bds-dir, bds-source, white-list, pvp, spawn-animals, mob-griefing, hardcore, xbox-auth, enable-query, enable-ipv6, server-ip, server-ipv6, server-port, dan server-portv6. Nama world berasal dari level-name. Rust belum membaca direktori world PHP. Nilai view-distance dibatasi 2–32, default 16. Perintah `whitelist on|off` dan `defaultgamemode` menyimpan properti terkait ke file yang dipakai saat startup, termasuk jika memakai `--config`.
 
 ## RakNet
 
@@ -161,7 +161,9 @@ World baru menyimpan `level-seed` dari angka atau teks. Nilai kosong menghasilka
 
 World baru memakai `difficulty` dari `server.properties` (default 2). Gunakan `/difficulty <peaceful|easy|normal|hard>` atau angka 0 sampai 3. Hardcore selalu memakai hard. Waktu dan difficulty tersimpan di `level.dat` pada setiap penyimpanan world. Perintah tidak menulis ulang `server.properties`. Pengaruh difficulty pada mekanik survival belum lengkap.
 
-**Penyimpanan world.** Saat startup, server membuat world flat di `worlds/<level-name>/`. Pakai nama folder baru. Versi Rust hanya membuka world yang dibuat oleh versi ini dan menolak direktori milik server lain. Jangan hapus penanda `.axolotl-rs-flat-v1` atau mengedit `level.dat`. Untuk uji coba, jalankan dari direktori terpisah. Penyimpanan mengikuti susunan key LevelDB, palet blok NBT little-endian dan subchunk versi 8 dari upstream. Pengujian meliputi buka ulang di Rust. Pembacaan hasil simpan dengan server PHP asli belum diverifikasi.
+**Overworld BDS.** [Panduan generator Bedrock resmi](BDS.md) menjelaskan cara memulai server, membuat world otomatis dan menyimpan edit dengan `level-type=bds`.
+
+**Penyimpanan world flat.** Secara bawaan, server membuat world flat di `worlds/<level-name>/`. Pakai nama folder baru. Versi Rust hanya membuka world yang dibuat oleh versi ini dan menolak direktori milik server lain. Jangan hapus penanda `.axolotl-rs-flat-v1` atau mengedit `level.dat`. Untuk uji coba, jalankan dari direktori terpisah. Penyimpanan mengikuti susunan key LevelDB, palet blok NBT little-endian dan subchunk versi 8 dari upstream. Pengujian meliputi buka ulang di Rust. Pembacaan hasil simpan dengan server PHP asli belum diverifikasi.
 
 Gunakan `save-all` untuk menyimpan profil pemain aktif dan chunk yang berubah, `save-off` untuk menjeda autosave, dan `save-on` untuk menyalakannya lagi. Server melakukan autosave tiap 6.000 tick dan menyimpan saat berhenti normal.
 

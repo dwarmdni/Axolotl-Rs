@@ -35,6 +35,7 @@ mod movement;
 mod skin;
 mod teleport;
 mod terrain;
+pub(crate) use terrain::bds::{prepare_bds, Generator};
 use terrain::{Pos, Terrain};
 mod packs;
 use inventory::Inventory;
@@ -161,13 +162,18 @@ impl Game {
         self.profiles = profiles::Store::open(dir, opts)?;
         Ok(())
     }
-    pub fn open_world(&mut self) -> Result<()> {
-        self.terrain.environment.get_mut().unwrap().seed = match self.settings.seed {
-            Some(seed) => seed,
-            None => i64::from(getrandom::u32().map_err(|e| anyhow::anyhow!("{e}"))? as i32),
-        };
+    pub fn open_world(&mut self, generator: Option<Generator>) -> Result<()> {
+        if self.settings.bds_source.is_none() {
+            self.terrain.environment.get_mut().unwrap().seed = match self.settings.seed {
+                Some(seed) => seed,
+                None => i64::from(getrandom::u32().map_err(|e| anyhow::anyhow!("{e}"))? as i32),
+            };
+        }
         self.terrain
             .attach(std::path::Path::new("worlds"), &self.settings.world)?;
+        if let Some(generator) = generator {
+            self.terrain.start_bds(generator);
+        }
         self.animals.attach(
             &std::path::Path::new("worlds").join(&self.settings.world),
             &self.next_actor,
@@ -194,6 +200,9 @@ impl Game {
     pub fn new(settings: &Settings) -> Result<Self> {
         let mut terrain = Terrain::default();
         terrain.environment.get_mut().unwrap().difficulty = settings.difficulty;
+        if let Some(path) = &settings.bds_source {
+            terrain.load_bds(path, settings.seed)?;
+        }
         Ok(Self {
             auth: Auth::default(),
             plugin_names: Default::default(),
@@ -480,7 +489,7 @@ impl<'a> Session<'a> {
                 slot.effects = profile.effects.clone();
                 slot.recalculate_effects();
             }
-            slot.spawn = profile.spawn;
+            slot.spawn = profile.spawn.filter(|pos| self.game.terrain.contains(*pos));
             slot.last_death = profile.death_in(&self.game.settings.world);
             // Player::doFirstSpawn forces respawn after logout on the death screen.
             let pose = if profile.dead {
@@ -489,7 +498,7 @@ impl<'a> Session<'a> {
                 pose
             };
             slot.profile = Some(Arc::new(profile));
-            if let Some(pose) = pose {
+            if let Some(pose) = pose.filter(|p| self.game.terrain.contains(p.block())) {
                 slot.pose = pose;
             }
             slot.inventory = Arc::new(inventory);

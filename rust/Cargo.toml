@@ -33,5 +33,6 @@ uuid = "1"
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 zip = { version = "6", default-features = false, features = ["deflate-flate2"] }
 rusty-leveldb = "4.0.2"
+tempfile = "3.27"
 fastnbt = "2.6"
 acacia-raknet = "=0.1.0"
